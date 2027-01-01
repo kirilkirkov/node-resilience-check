@@ -21,6 +21,10 @@ inputs:
     description: Seed for randomized scheduling, to reproduce an earlier run. Random when empty.
     required: false
     default: ''
+  strict:
+    description: Fail the step on warnings too, such as a scenario that exercised nothing.
+    required: false
+    default: 'false'
   verbose:
     description: Stream the service output into the log.
     required: false

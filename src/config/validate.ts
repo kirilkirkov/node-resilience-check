@@ -198,6 +198,7 @@ function readBackpressure(reader: ObjectReader | null): BackpressureConfig | nul
     requests: reader.number('requests', { default: 1, integer: true, min: 1, max: 50 }),
     holdMs: reader.number('holdMs', { default: 1000, integer: true, min: 0 }),
     maxIgnoredWrites: reader.number('maxIgnoredWrites', { default: 0, integer: true, min: 0 }),
+    exclude: readStringList(reader, 'exclude'),
     timeoutMs: reader.number('timeoutMs', { default: 30_000, greaterThan: 0 }),
   };
   reader.finish();
@@ -263,6 +264,7 @@ function readRetryStorm(reader: ObjectReader | null): RetryStormConfig | null {
     dependency,
     trigger,
     fault: readFault(reader.object('fault', { required: false })),
+    callsPerRequest: reader.number('callsPerRequest', { default: 1, integer: true, min: 1 }),
     maxAmplification: reader.number('maxAmplification', { default: 3, min: 1 }),
     settleMs: reader.number('settleMs', { default: 500, integer: true, min: 0 }),
   };
@@ -358,6 +360,19 @@ function readScenario(reader: ObjectReader): ConcurrencyScenario {
   }
   reader.finish();
   return { name, request, requests, rounds, jitterMs, setup, assert: assertion, timeoutMs };
+}
+
+function readStringList(reader: ObjectReader, key: string): string[] {
+  const raw = reader.raw(key);
+  if (raw === undefined) return [];
+  const valid =
+    Array.isArray(raw) &&
+    raw.every((entry: unknown) => typeof entry === 'string' && entry.trim() !== '');
+  if (!valid) {
+    reader.issue(key, 'must be a list of non-empty strings.');
+    return [];
+  }
+  return raw as string[];
 }
 
 function readStatusList(reader: ObjectReader): number[] | null {

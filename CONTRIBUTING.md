@@ -63,7 +63,8 @@ ResilienceCheck is only useful if its results can be trusted. Every check follow
    jitter from aggregate timing), label it as a heuristic and phrase it cautiously
    ("possible", "no … was observed").
 3. **Do not pass silently when the scenario did not exercise the behaviour.** Warn instead
-   (for example, when `write()` never returned `false`).
+   (for example, when `write()` never returned `false`), or report an error when no request
+   succeeded at all.
 4. **Never change application behaviour.** Instrumentation must preserve return values,
    errors and semantics, must not add routes, and must not keep the process alive.
 5. **Always clean up.** Processes, timers, sockets, servers and listeners — on success,

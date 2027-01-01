@@ -36,7 +36,7 @@ export interface RunReport {
     agent: boolean;
   };
   summary: ReportSummary;
-  /** 0 = all checks passed, 1 = at least one check failed or errored, 2 = could not run. */
+  /** 0 = passed, 1 = a check failed or errored (or warned, when strict), 2 = could not run. */
   exitCode: 0 | 1 | 2;
   aborted: boolean;
   fatalError: FatalError | null;
@@ -56,9 +56,15 @@ export function summarize(checks: CheckResult[]): ReportSummary {
   };
 }
 
-export function exitCodeFor(summary: ReportSummary, fatal: boolean, aborted: boolean): 0 | 1 | 2 {
+export function exitCodeFor(
+  summary: ReportSummary,
+  fatal: boolean,
+  aborted: boolean,
+  strict = false,
+): 0 | 1 | 2 {
   if (fatal || aborted) return 2;
-  return summary.failed > 0 || summary.errors > 0 ? 1 : 0;
+  if (summary.failed > 0 || summary.errors > 0) return 1;
+  return strict && summary.warnings > 0 ? 1 : 0;
 }
 
 export interface ReportInput {
@@ -72,6 +78,8 @@ export interface ReportInput {
   checks: CheckResult[];
   fatalError: FatalError | null;
   aborted: boolean;
+  /** Warnings also lead to exit code 1. */
+  strict?: boolean;
 }
 
 export function buildReport(input: ReportInput): RunReport {
@@ -92,7 +100,7 @@ export function buildReport(input: ReportInput): RunReport {
       agent: input.agent,
     },
     summary,
-    exitCode: exitCodeFor(summary, input.fatalError !== null, input.aborted),
+    exitCode: exitCodeFor(summary, input.fatalError !== null, input.aborted, input.strict),
     aborted: input.aborted,
     fatalError: input.fatalError,
     checks: input.checks,

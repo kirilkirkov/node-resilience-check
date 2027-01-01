@@ -33,6 +33,8 @@ export interface RetryTimingInput {
   /** Attempt times in ms relative to the start of the scenario, any order. */
   attemptsMs: number[];
   incomingRequests: number;
+  /** Downstream calls one incoming request makes without retries; 1 by default. */
+  callsPerRequest?: number;
   /** Maximum number of incoming requests in flight at once. */
   concurrency: number;
   burstWindowMs?: number;
@@ -164,7 +166,8 @@ export function analyzeRetryTiming(input: RetryTimingInput): RetryTimingAnalysis
   const burstWindowMs = input.burstWindowMs ?? DEFAULT_BURST_WINDOW_MS;
   const sorted = [...input.attemptsMs].sort((a, b) => a - b);
   const attempts = sorted.length;
-  const retries = Math.max(0, attempts - input.incomingRequests);
+  const firstTries = input.incomingRequests * (input.callsPerRequest ?? 1);
+  const retries = Math.max(0, attempts - firstTries);
   const parallel = Math.min(input.incomingRequests, input.concurrency);
   const minBurstSize = Math.max(3, Math.ceil(parallel / 2));
 
@@ -172,7 +175,7 @@ export function analyzeRetryTiming(input: RetryTimingInput): RetryTimingAnalysis
     attempts,
     incomingRequests: input.incomingRequests,
     retries,
-    amplification: retryAmplification(attempts, input.incomingRequests),
+    amplification: retryAmplification(attempts, firstTries),
     burstWindowMs,
     minBurstSize,
   };
@@ -200,10 +203,10 @@ export function analyzeRetryTiming(input: RetryTimingInput): RetryTimingAnalysis
     };
   }
 
-  // Treat the earliest `incomingRequests` attempts as first tries; the rest
+  // Treat the earliest `firstTries` attempts as first tries; the rest
   // are retries. With concurrency below the request count this is only an
   // approximation, which is why the result is a heuristic.
-  const retryTimes = sorted.slice(input.incomingRequests);
+  const retryTimes = sorted.slice(firstTries);
   const synchronizedShare = countInBursts(retryTimes, burstWindowMs, minBurstSize) / retries;
   const percent = Math.round(synchronizedShare * 100);
 

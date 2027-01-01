@@ -107,6 +107,26 @@ describe('terminal rendering', () => {
     expect(text).toContain('Report    ./resiliencecheck-report.json');
   });
 
+  it('explains why a run with only warnings fails in strict mode', () => {
+    const input = {
+      seed: 1,
+      startedAt: new Date(0),
+      durationMs: 1,
+      command: 'npm start',
+      baseUrl: 'http://127.0.0.1:3000',
+      pid: 1,
+      agent: true,
+      checks: [{ ...failed, status: 'warn' as const }],
+      fatalError: null,
+      aborted: false,
+    };
+    const note = 'Strict mode treats warnings as failures.';
+    const relaxed = renderSummary(plain, buildReport(input), null);
+    expect(relaxed).toContain('No failures, 1 warning.');
+    expect(relaxed).not.toContain(note);
+    expect(renderSummary(plain, buildReport({ ...input, strict: true }), null)).toContain(note);
+  });
+
   it('shows service output for fatal errors', () => {
     const text = renderFatalError(plain, {
       message: 'The service exited during startup (exit code 1).',

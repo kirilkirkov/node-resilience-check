@@ -90,6 +90,21 @@ export function evaluateConcurrency(metrics: ConcurrencyMetrics): Verdict<Concur
   }
 
   const last = metrics.rounds[metrics.rounds.length - 1];
+  // Zero successes satisfy an upper limit without ever testing it.
+  const needsSuccess = metrics.minSuccesses === null && metrics.maxSuccesses !== 0;
+  if (needsSuccess && metrics.rounds.every((round) => round.successes === 0)) {
+    return verdict(
+      'error',
+      `no request succeeded (${statusLabel}), so the invariant was not tested`,
+      [
+        `Responses: ${last?.responses ?? 'none'}.`,
+        'Check request.path and assert.status, and use setup to reset the state before each round.',
+        'If zero successes are fine, set assert.minSuccesses to 0.',
+      ],
+      metrics,
+    );
+  }
+
   const summary =
     metrics.rounds.length > 1
       ? `invariant held in ${metrics.rounds.length} rounds`

@@ -166,6 +166,11 @@ describe('report summary', () => {
     expect(exitCodeFor(summarize([]), true, false)).toBe(2);
     expect(exitCodeFor(summarize([result('pass')]), false, true)).toBe(2);
   });
+
+  it('counts warnings as failures in strict mode, but not skipped checks', () => {
+    expect(exitCodeFor(summarize([result('warn')]), false, false, true)).toBe(1);
+    expect(exitCodeFor(summarize([result('pass'), result('skip')]), false, false, true)).toBe(0);
+  });
 });
 
 describe('CLI argument parsing', () => {

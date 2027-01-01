@@ -57,6 +57,7 @@ describe('GitHub Action inputs', () => {
       config: 'ci/resilience.json',
       only: 'event-loop, graceful-shutdown',
       seed: '42',
+      strict: 'true',
       verbose: 'true',
       'report-path': 'reports/resilience.json',
     });
@@ -64,6 +65,7 @@ describe('GitHub Action inputs', () => {
       config: 'ci/resilience.json',
       only: ['event-loop', 'graceful-shutdown'],
       seed: 42,
+      strict: true,
       verbose: true,
       json: 'reports/resilience.json',
     });
@@ -72,6 +74,7 @@ describe('GitHub Action inputs', () => {
   it.each([
     ['seed', 'abc', 'must be a whole number'],
     ['only', 'event-loop,unknown', 'comma-separated list'],
+    ['strict', 'yes', 'use true or false'],
     ['verbose', 'yes', 'use true or false'],
   ])('fails on an invalid %s input without running', async (name, value, message) => {
     const { code, calls, failures } = await run({ [name]: value });

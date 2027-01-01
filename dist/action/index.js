@@ -8572,7 +8572,7 @@ var require_agent = __commonJS({
     function defaultFactory(origin, opts) {
       return opts && opts.connections === 1 ? new Client(origin, opts) : new Pool(origin, opts);
     }
-    var Agent5 = class extends DispatcherBase {
+    var Agent6 = class extends DispatcherBase {
       constructor({ factory = defaultFactory, maxRedirections = 0, connect: connect4, ...options } = {}) {
         if (typeof factory !== "function") {
           throw new InvalidArgumentError2("factory must be a function.");
@@ -8644,7 +8644,7 @@ var require_agent = __commonJS({
         await Promise.all(destroyPromises);
       }
     };
-    module.exports = Agent5;
+    module.exports = Agent6;
   }
 });
 
@@ -8655,7 +8655,7 @@ var require_proxy_agent = __commonJS({
     init_define_BUNDLED_MANIFEST();
     var { kProxy, kClose, kDestroy, kDispatch, kInterceptors } = require_symbols();
     var { URL: URL2 } = __require("node:url");
-    var Agent5 = require_agent();
+    var Agent6 = require_agent();
     var Pool = require_pool();
     var DispatcherBase = require_dispatcher_base();
     var { InvalidArgumentError: InvalidArgumentError2, RequestAbortedError, SecureProxyConnectionError } = require_errors();
@@ -8770,7 +8770,7 @@ var require_proxy_agent = __commonJS({
           return agentFactory(origin2, options);
         };
         this[kClient] = clientFactory(url, { connect: connect4 });
-        this[kAgent] = new Agent5({
+        this[kAgent] = new Agent6({
           ...opts,
           factory,
           connect: async (opts2, callback) => {
@@ -8880,7 +8880,7 @@ var require_env_http_proxy_agent = __commonJS({
     var DispatcherBase = require_dispatcher_base();
     var { kClose, kDestroy, kClosed, kDestroyed, kDispatch, kNoProxyAgent, kHttpProxyAgent, kHttpsProxyAgent } = require_symbols();
     var ProxyAgent2 = require_proxy_agent();
-    var Agent5 = require_agent();
+    var Agent6 = require_agent();
     var DEFAULT_PORTS = {
       "http:": 80,
       "https:": 443
@@ -8900,7 +8900,7 @@ var require_env_http_proxy_agent = __commonJS({
           });
         }
         const { httpProxy, httpsProxy, noProxy, ...agentOpts } = opts;
-        this[kNoProxyAgent] = new Agent5(agentOpts);
+        this[kNoProxyAgent] = new Agent6(agentOpts);
         const HTTP_PROXY = httpProxy ?? process.env.http_proxy ?? process.env.HTTP_PROXY;
         if (HTTP_PROXY) {
           this[kHttpProxyAgent] = new ProxyAgent2({ ...agentOpts, uri: HTTP_PROXY });
@@ -11265,7 +11265,7 @@ var require_mock_agent = __commonJS({
     "use strict";
     init_define_BUNDLED_MANIFEST();
     var { kClients } = require_symbols();
-    var Agent5 = require_agent();
+    var Agent6 = require_agent();
     var {
       kAgent,
       kMockAgentSet,
@@ -11292,7 +11292,7 @@ var require_mock_agent = __commonJS({
         if (opts?.agent && typeof opts.agent.dispatch !== "function") {
           throw new InvalidArgumentError2("Argument opts.agent must implement Agent");
         }
-        const agent = opts?.agent ? opts.agent : new Agent5(opts);
+        const agent = opts?.agent ? opts.agent : new Agent6(opts);
         this[kAgent] = agent;
         this[kClients] = agent[kClients];
         this[kOptions] = buildMockOptions(opts);
@@ -11397,9 +11397,9 @@ var require_global2 = __commonJS({
     init_define_BUNDLED_MANIFEST();
     var globalDispatcher = /* @__PURE__ */ Symbol.for("undici.globalDispatcher.1");
     var { InvalidArgumentError: InvalidArgumentError2 } = require_errors();
-    var Agent5 = require_agent();
+    var Agent6 = require_agent();
     if (getGlobalDispatcher() === void 0) {
-      setGlobalDispatcher(new Agent5());
+      setGlobalDispatcher(new Agent6());
     }
     function setGlobalDispatcher(agent) {
       if (!agent || typeof agent.dispatch !== "function") {
@@ -18950,7 +18950,7 @@ var require_undici = __commonJS({
     var Dispatcher = require_dispatcher();
     var Pool = require_pool();
     var BalancedPool = require_balanced_pool();
-    var Agent5 = require_agent();
+    var Agent6 = require_agent();
     var ProxyAgent2 = require_proxy_agent();
     var EnvHttpProxyAgent = require_env_http_proxy_agent();
     var RetryAgent = require_retry_agent();
@@ -18973,7 +18973,7 @@ var require_undici = __commonJS({
     module.exports.Client = Client;
     module.exports.Pool = Pool;
     module.exports.BalancedPool = BalancedPool;
-    module.exports.Agent = Agent5;
+    module.exports.Agent = Agent6;
     module.exports.ProxyAgent = ProxyAgent2;
     module.exports.EnvHttpProxyAgent = EnvHttpProxyAgent;
     module.exports.RetryAgent = RetryAgent;
@@ -25104,6 +25104,7 @@ function readBackpressure(reader) {
     requests: reader.number("requests", { default: 1, integer: true, min: 1, max: 50 }),
     holdMs: reader.number("holdMs", { default: 1e3, integer: true, min: 0 }),
     maxIgnoredWrites: reader.number("maxIgnoredWrites", { default: 0, integer: true, min: 0 }),
+    exclude: readStringList(reader, "exclude"),
     timeoutMs: reader.number("timeoutMs", { default: 3e4, greaterThan: 0 })
   };
   reader.finish();
@@ -25163,6 +25164,7 @@ function readRetryStorm(reader) {
     dependency,
     trigger,
     fault: readFault(reader.object("fault", { required: false })),
+    callsPerRequest: reader.number("callsPerRequest", { default: 1, integer: true, min: 1 }),
     maxAmplification: reader.number("maxAmplification", { default: 3, min: 1 }),
     settleMs: reader.number("settleMs", { default: 500, integer: true, min: 0 })
   };
@@ -25250,6 +25252,16 @@ function readScenario(reader) {
   }
   reader.finish();
   return { name, request, requests, rounds, jitterMs, setup, assert: assertion, timeoutMs };
+}
+function readStringList(reader, key) {
+  const raw = reader.raw(key);
+  if (raw === void 0) return [];
+  const valid = Array.isArray(raw) && raw.every((entry) => typeof entry === "string" && entry.trim() !== "");
+  if (!valid) {
+    reader.issue(key, "must be a list of non-empty strings.");
+    return [];
+  }
+  return raw;
 }
 function readStatusList(reader) {
   const raw = reader.raw("status");
@@ -25441,8 +25453,9 @@ function headline(style, report) {
     );
   }
   if (summary2.warnings > 0) {
+    const strictNote = report.exitCode === 1 ? " Strict mode treats warnings as failures." : "";
     return style.yellow(
-      `No failures, ${summary2.warnings} ${summary2.warnings === 1 ? "warning" : "warnings"}.`
+      `No failures, ${summary2.warnings} ${summary2.warnings === 1 ? "warning" : "warnings"}.${strictNote}`
     );
   }
   return style.green(style.bold("All checks passed."));
@@ -25704,27 +25717,39 @@ function agentMissing() {
 }
 
 // src/checks/backpressure.ts
+function toSiteMetrics(site, rootDir) {
+  return {
+    location: site.location ? formatFrameLocation(site.location, rootDir) : null,
+    attribution: site.attribution,
+    streamType: site.streamType,
+    ignoredWrites: site.ignoredWrites,
+    episodes: site.episodes,
+    stack: site.frames.map((frame) => {
+      const where = formatFrameLocation(frame, rootDir);
+      return frame.fn ? `${frame.fn} (${where})` : where;
+    })
+  };
+}
+function isExcluded(site, exclude) {
+  const frames = [site.location ?? "", ...site.stack];
+  return exclude.some((text) => frames.some((frame) => frame.includes(text)));
+}
 function toBackpressureMetrics(report, clients, config, rootDir) {
+  const allSites = report.sites.map((site) => toSiteMetrics(site, rootDir));
+  const sites = allSites.filter((site) => !isExcluded(site, config.exclude));
+  const sum = (list, key) => list.reduce((total, site) => total + site[key], 0);
+  const excludedWrites = sum(allSites, "ignoredWrites") - sum(sites, "ignoredWrites");
   return {
     request: describeRequest(config.request),
     requests: config.requests,
     holdMs: config.holdMs,
     maxIgnoredWrites: config.maxIgnoredWrites,
     backpressureSignals: report.backpressureSignals,
-    ignoredWrites: report.ignoredWrites,
+    ignoredWrites: report.ignoredWrites - excludedWrites,
     ignoredInternalWrites: report.ignoredInternalWrites,
-    episodes: report.episodes,
-    sites: report.sites.map((site) => ({
-      location: site.location ? formatFrameLocation(site.location, rootDir) : null,
-      attribution: site.attribution,
-      streamType: site.streamType,
-      ignoredWrites: site.ignoredWrites,
-      episodes: site.episodes,
-      stack: site.frames.map((frame) => {
-        const where = formatFrameLocation(frame, rootDir);
-        return frame.fn ? `${frame.fn} (${where})` : where;
-      })
-    })),
+    excludedWrites,
+    episodes: report.episodes - (sum(allSites, "episodes") - sum(sites, "episodes")),
+    sites,
     clients: clients.map((client) => ({
       outcome: client.kind === "completed" ? "completed" : client.error,
       status: client.kind === "completed" ? client.status : null,
@@ -25747,6 +25772,11 @@ function evaluateBackpressure(metrics) {
   const [top, ...others] = metrics.sites;
   if (metrics.ignoredWrites > metrics.maxIgnoredWrites) {
     const details = top ? describeSite(top) : [];
+    if (top && top.streamType !== "ServerResponse") {
+      details.push(
+        `This is not the HTTP response itself. If it has nothing to do with ${metrics.request}, add its path to backpressure.exclude.`
+      );
+    }
     for (const site of others.slice(0, 3)) {
       details.push(
         `Also: ${site.location ?? "unknown location"} (${plural(site.ignoredWrites, "write")})`
@@ -25761,12 +25791,17 @@ function evaluateBackpressure(metrics) {
       metrics
     );
   }
-  const clientErrors = metrics.clients.filter((client) => client.outcome !== "completed");
-  if (metrics.backpressureSignals === 0 && clientErrors.length === metrics.clients.length) {
+  const unsuccessful = metrics.clients.filter(
+    (client) => client.outcome !== "completed" || (client.status ?? 0) >= 400
+  );
+  if (metrics.backpressureSignals === 0 && unsuccessful.length === metrics.clients.length) {
+    const outcomes = unsuccessful.map(
+      (client) => client.outcome === "completed" ? `HTTP ${client.status}` : client.outcome
+    );
     return verdict(
       "error",
-      "the slow client could not complete a request",
-      [`Outcomes: ${clientErrors.map((client) => client.outcome).join(", ")}.`],
+      "the slow client got no successful response",
+      [`Outcomes: ${outcomes.join(", ")}.`, "Check backpressure.path."],
       metrics
     );
   }
@@ -25956,6 +25991,19 @@ function evaluateConcurrency(metrics) {
     return verdict("fail", problem, details, metrics);
   }
   const last = metrics.rounds[metrics.rounds.length - 1];
+  const needsSuccess = metrics.minSuccesses === null && metrics.maxSuccesses !== 0;
+  if (needsSuccess && metrics.rounds.every((round2) => round2.successes === 0)) {
+    return verdict(
+      "error",
+      `no request succeeded (${statusLabel}), so the invariant was not tested`,
+      [
+        `Responses: ${last?.responses ?? "none"}.`,
+        "Check request.path and assert.status, and use setup to reset the state before each round.",
+        "If zero successes are fine, set assert.minSuccesses to 0."
+      ],
+      metrics
+    );
+  }
   const summary2 = metrics.rounds.length > 1 ? `invariant held in ${metrics.rounds.length} rounds` : `${last?.successes ?? 0}/${metrics.requests} successful (${statusLabel})`;
   return verdict("pass", summary2, [], metrics);
 }
@@ -26031,12 +26079,14 @@ function round(value, digits = 0) {
 
 // src/checks/event-loop.ts
 var MIN_SAMPLE_PERIODS = 10;
+var FIRST_TICK_PERIODS = 2;
 function nsToMs(nanoseconds) {
   return nanoseconds / 1e6;
 }
 function toEventLoopMetrics(snapshot, outcomes, config) {
   const succeeded = outcomes.filter(isSuccess).length;
   const ms = (ns) => round(nsToMs(ns), 2);
+  const delayMs = (ns) => round(Math.max(0, nsToMs(ns) - config.resolutionMs), 2);
   return {
     request: describeRequest(config.request),
     requests: outcomes.length,
@@ -26045,12 +26095,12 @@ function toEventLoopMetrics(snapshot, outcomes, config) {
     failedRequests: outcomes.length - succeeded,
     responses: summarizeOutcomes(outcomes),
     samples: snapshot.samples,
-    minMs: ms(snapshot.minNs),
-    meanMs: ms(snapshot.meanNs),
-    p50Ms: ms(snapshot.p50Ns),
-    p95Ms: ms(snapshot.p95Ns),
-    p99Ms: ms(snapshot.p99Ns),
-    maxMs: ms(snapshot.maxNs),
+    minMs: delayMs(snapshot.minNs),
+    meanMs: delayMs(snapshot.meanNs),
+    p50Ms: delayMs(snapshot.p50Ns),
+    p95Ms: delayMs(snapshot.p95Ns),
+    p99Ms: delayMs(snapshot.p99Ns),
+    maxMs: delayMs(snapshot.maxNs),
     stddevMs: ms(snapshot.stddevNs),
     utilization: round(snapshot.utilization, 3),
     maxP99Ms: config.maxP99Ms
@@ -26093,6 +26143,18 @@ function evaluateEventLoop(metrics) {
       metrics
     );
   }
+  if (metrics.maxMs > metrics.maxP99Ms) {
+    return verdict(
+      "warn",
+      `p99 ${formatMs(metrics.p99Ms)}, but the longest delay was ${formatMs(metrics.maxMs)}`,
+      [
+        `${distribution} (${plural(metrics.samples, "sample")})`,
+        `A delay above ${formatMs(metrics.maxP99Ms)} was too rare to move p99, but it held up every request in flight.`,
+        ...failures
+      ],
+      metrics
+    );
+  }
   return verdict("pass", `p99 ${formatMs(metrics.p99Ms)}`, failures, metrics);
 }
 function eventLoopCheck(config) {
@@ -26104,6 +26166,7 @@ function eventLoopCheck(config) {
       if (!agent) return agentMissing();
       const started = performance4.now();
       await agent.startEventLoop(config.resolutionMs);
+      await delay2(config.resolutionMs * FIRST_TICK_PERIODS, void 0, { signal: context.signal });
       const outcomes = await runLoad(context.baseUrl, config.request, {
         requests: config.requests,
         concurrency: config.concurrency,
@@ -26120,21 +26183,26 @@ function eventLoopCheck(config) {
 
 // src/checks/graceful-shutdown.ts
 init_define_BUNDLED_MANIFEST();
+import { Agent as Agent4 } from "node:http";
 import { performance as performance5 } from "node:perf_hooks";
 import { setTimeout as delay3 } from "node:timers/promises";
 var IN_FLIGHT_WAIT_MS = 3e3;
 function toGracefulShutdownMetrics(measurement, config) {
   const { outcomes } = measurement;
-  const responses = outcomes.filter((outcome) => outcome.kind === "response");
+  const finishedBeforeSignal = outcomes.length - measurement.inFlightAtSignal;
+  const beforeSignal = outcomes.slice(0, finishedBeforeSignal);
+  const inFlight = outcomes.slice(finishedBeforeSignal);
+  const responses = inFlight.filter((outcome) => outcome.kind === "response");
   return {
     request: describeRequest(config.request),
     signal: config.signal,
     targetPid: measurement.targetPid,
     sent: outcomes.length,
     inFlightAtSignal: measurement.inFlightAtSignal,
+    failedBeforeSignal: beforeSignal.filter((outcome) => !isSuccess(outcome)).length,
     completed: responses.filter((outcome) => outcome.status < 500).length,
     failedResponses: responses.filter((outcome) => outcome.status >= 500).length,
-    dropped: outcomes.length - responses.length,
+    dropped: inFlight.length - responses.length,
     responses: summarizeOutcomes(outcomes),
     exitedAfterMs: measurement.exitedAfterMs === null ? null : round(measurement.exitedAfterMs),
     timedOut: measurement.exitedAfterMs === null,
@@ -26151,6 +26219,8 @@ function evaluateGracefulShutdown(metrics) {
     `Dropped (no complete response): ${metrics.dropped}`
   ];
   if (metrics.failedResponses > 0) counts.push(`Failed with 5xx: ${metrics.failedResponses}`);
+  const failedEarly = metrics.failedBeforeSignal > 0 ? [`Failed before ${metrics.signal} (not counted as lost): ${metrics.failedBeforeSignal}`] : [];
+  counts.push(...failedEarly);
   const exitLine = metrics.exitedAfterMs === null ? `Process was still running ${formatMs(metrics.shutdownTimeoutMs)} after ${metrics.signal}.` : `Process exited ${formatMs(metrics.exitedAfterMs)} after ${metrics.signal}.`;
   const noHandler = metrics.signalHandlers === 0 ? [
     `No ${metrics.signal} listener was registered, so Node.js used the default action and terminated immediately.`
@@ -26163,7 +26233,8 @@ function evaluateGracefulShutdown(metrics) {
         ...counts,
         exitLine,
         "Orchestrators such as Kubernetes send SIGKILL after their grace period, which drops all remaining work.",
-        "Common causes: open keep-alive connections, timers, or database pools that are never closed."
+        "Common causes: open keep-alive connections, timers, or database pools that are never closed.",
+        'The test client keeps its connections open, like a load balancer. server.close() does not end a connection that is still serving a request; answer with "Connection: close" once shutdown has started.'
       ],
       metrics
     );
@@ -26177,6 +26248,19 @@ function evaluateGracefulShutdown(metrics) {
         exitLine,
         ...noHandler,
         "A lost request did not receive a complete, non-5xx response. Clients may retry idempotent requests, but in-flight work was cut off."
+      ],
+      metrics
+    );
+  }
+  if (metrics.inFlightAtSignal === 0 && metrics.failedBeforeSignal === metrics.sent) {
+    return verdict(
+      "error",
+      `every request to ${metrics.request} failed before ${metrics.signal}`,
+      [
+        `Responses: ${metrics.responses}.`,
+        "Shutdown behaviour under load was not exercised; check gracefulShutdown.path.",
+        exitLine,
+        ...noHandler
       ],
       metrics
     );
@@ -26196,8 +26280,8 @@ function evaluateGracefulShutdown(metrics) {
   }
   return verdict(
     "pass",
-    `${metrics.completed}/${metrics.sent} requests completed, exited after ${formatMs(metrics.exitedAfterMs ?? 0)}`,
-    [],
+    `${metrics.completed}/${metrics.inFlightAtSignal} requests completed, exited after ${formatMs(metrics.exitedAfterMs ?? 0)}`,
+    failedEarly,
     metrics
   );
 }
@@ -26224,39 +26308,41 @@ function gracefulShutdownCheck(config) {
       const { service } = context;
       const { agent } = service;
       const status = agent ? await agent.status().catch(() => null) : null;
-      let settled = 0;
-      const pending = Array.from(
-        { length: config.concurrency },
-        () => sendRequest(context.baseUrl, config.request, {
-          timeoutMs: config.signalAfterMs + config.shutdownTimeoutMs + 5e3,
-          signal: context.signal,
-          agent: false
-        }).then((outcome) => {
-          settled++;
-          return outcome;
-        })
-      );
-      await waitForInFlight(agent, config.concurrency, context.signal);
-      await delay3(config.signalAfterMs, void 0, { signal: context.signal });
-      const inFlightAtSignal = config.concurrency - settled;
-      const signalledAt = performance5.now();
-      service.signalTarget(config.signal);
-      const exited = await service.waitForTargetExit(config.shutdownTimeoutMs);
-      const exitedAfterMs = exited ? performance5.now() - signalledAt : null;
-      if (!exited) await service.stop();
-      const outcomes = await Promise.all(pending);
-      return evaluateGracefulShutdown(
-        toGracefulShutdownMetrics(
-          {
-            outcomes,
-            inFlightAtSignal,
-            exitedAfterMs,
-            signalHandlers: status ? status.signalListeners[config.signal] : null,
-            targetPid: service.targetPid ?? null
-          },
-          config
-        )
-      );
+      const connections = new Agent4({ keepAlive: true, maxFreeSockets: config.concurrency });
+      const outcomes = [];
+      try {
+        const pending = Array.from(
+          { length: config.concurrency },
+          () => sendRequest(context.baseUrl, config.request, {
+            timeoutMs: config.signalAfterMs + config.shutdownTimeoutMs + 5e3,
+            signal: context.signal,
+            agent: connections
+          }).then((outcome) => outcomes.push(outcome))
+        );
+        await waitForInFlight(agent, config.concurrency, context.signal);
+        await delay3(config.signalAfterMs, void 0, { signal: context.signal });
+        const inFlightAtSignal = config.concurrency - outcomes.length;
+        const signalledAt = performance5.now();
+        service.signalTarget(config.signal);
+        const exited = await service.waitForTargetExit(config.shutdownTimeoutMs);
+        const exitedAfterMs = exited ? performance5.now() - signalledAt : null;
+        if (!exited) await service.stop();
+        await Promise.all(pending);
+        return evaluateGracefulShutdown(
+          toGracefulShutdownMetrics(
+            {
+              outcomes,
+              inFlightAtSignal,
+              exitedAfterMs,
+              signalHandlers: status ? status.signalListeners[config.signal] : null,
+              targetPid: service.targetPid ?? null
+            },
+            config
+          )
+        );
+      } finally {
+        connections.destroy();
+      }
     }
   };
 }
@@ -26367,14 +26453,15 @@ function analyzeRetryTiming(input) {
   const burstWindowMs = input.burstWindowMs ?? DEFAULT_BURST_WINDOW_MS;
   const sorted = [...input.attemptsMs].sort((a, b) => a - b);
   const attempts = sorted.length;
-  const retries = Math.max(0, attempts - input.incomingRequests);
+  const firstTries = input.incomingRequests * (input.callsPerRequest ?? 1);
+  const retries = Math.max(0, attempts - firstTries);
   const parallel = Math.min(input.incomingRequests, input.concurrency);
   const minBurstSize = Math.max(3, Math.ceil(parallel / 2));
   const base = {
     attempts,
     incomingRequests: input.incomingRequests,
     retries,
-    amplification: retryAmplification(attempts, input.incomingRequests),
+    amplification: retryAmplification(attempts, firstTries),
     burstWindowMs,
     minBurstSize
   };
@@ -26400,7 +26487,7 @@ function analyzeRetryTiming(input) {
       notes: ["Too few retries or concurrent requests to judge retry timing."]
     };
   }
-  const retryTimes = sorted.slice(input.incomingRequests);
+  const retryTimes = sorted.slice(firstTries);
   const synchronizedShare = countInBursts(retryTimes, burstWindowMs, minBurstSize) / retries;
   const percent = Math.round(synchronizedShare * 100);
   if (synchronizedShare < SYNCHRONIZED_SHARE_THRESHOLD) {
@@ -26437,6 +26524,7 @@ function toRetryStormMetrics(attempts, outcomes, config) {
   const timing = analyzeRetryTiming({
     attemptsMs: attempts.map((attempt) => attempt.atMs),
     incomingRequests: config.trigger.requests,
+    callsPerRequest: config.callsPerRequest,
     concurrency: config.trigger.concurrency
   });
   const count = (result) => attempts.filter((attempt) => attempt.result === result).length;
@@ -26446,6 +26534,7 @@ function toRetryStormMetrics(attempts, outcomes, config) {
     dependencyTarget: config.dependency.target,
     fault: config.fault,
     incomingRequests: config.trigger.requests,
+    callsPerRequest: config.callsPerRequest,
     downstreamAttempts: attempts.length,
     amplification: round(timing.amplification, 2),
     maxAmplification: config.maxAmplification,
@@ -26457,7 +26546,8 @@ function toRetryStormMetrics(attempts, outcomes, config) {
   };
 }
 function evaluateRetryStorm(metrics) {
-  const flow = `${plural(metrics.incomingRequests, "request")} \u2192 ${plural(metrics.downstreamAttempts, "downstream attempt")}`;
+  const calls = metrics.callsPerRequest > 1 ? ` \xD7 ${metrics.callsPerRequest} calls` : "";
+  const flow = `${plural(metrics.incomingRequests, "request")}${calls} \u2192 ${plural(metrics.downstreamAttempts, "downstream attempt")}`;
   if (metrics.downstreamAttempts === 0) {
     return verdict(
       "error",
@@ -26478,6 +26568,9 @@ function evaluateRetryStorm(metrics) {
       [
         `Retry amplification: ${formatRatio(metrics.amplification)} (limit ${formatRatio(metrics.maxAmplification)}).`,
         "Possible retry storm: a failing dependency receives several times the original traffic.",
+        ...metrics.callsPerRequest === 1 ? [
+          `This assumes one call per request. If ${metrics.request} makes more without retrying, set retryStorm.callsPerRequest.`
+        ] : [],
         faultLine,
         ...heuristics
       ],
@@ -26550,7 +26643,7 @@ import { performance as performance8 } from "node:perf_hooks";
 // src/runner/fault-proxy.ts
 init_define_BUNDLED_MANIFEST();
 import {
-  Agent as Agent4,
+  Agent as Agent5,
   createServer,
   request as httpRequest2
 } from "node:http";
@@ -26588,7 +26681,7 @@ function injectFault(req, res, fault) {
 async function startFaultProxy(target) {
   const targetUrl = new URL(target);
   const basePath = targetUrl.pathname.replace(/\/+$/, "");
-  const upstreamAgent = new Agent4({ keepAlive: true });
+  const upstreamAgent = new Agent5({ keepAlive: true });
   let window = null;
   const forward = (req, res, onError) => {
     const upstream = httpRequest2(
@@ -26687,9 +26780,10 @@ function summarize(checks) {
     errors: count("error")
   };
 }
-function exitCodeFor(summary2, fatal, aborted) {
+function exitCodeFor(summary2, fatal, aborted, strict = false) {
   if (fatal || aborted) return 2;
-  return summary2.failed > 0 || summary2.errors > 0 ? 1 : 0;
+  if (summary2.failed > 0 || summary2.errors > 0) return 1;
+  return strict && summary2.warnings > 0 ? 1 : 0;
 }
 function buildReport(input) {
   const summary2 = summarize(input.checks);
@@ -26709,7 +26803,7 @@ function buildReport(input) {
       agent: input.agent
     },
     summary: summary2,
-    exitCode: exitCodeFor(summary2, input.fatalError !== null, input.aborted),
+    exitCode: exitCodeFor(summary2, input.fatalError !== null, input.aborted, input.strict),
     aborted: input.aborted,
     fatalError: input.fatalError,
     checks: input.checks
@@ -27285,7 +27379,8 @@ async function runVerify(options) {
     agent: (service?.agent ?? null) !== null,
     checks: results,
     fatalError,
-    aborted: signal.aborted
+    aborted: signal.aborted,
+    strict: options.strict ?? false
   });
 }
 
@@ -27398,6 +27493,7 @@ ${style.yellow("Interrupted \u2014 stopping the service\u2026")}
       config,
       seed,
       only,
+      strict: options.strict ?? false,
       signal: controller.signal,
       onEvent: live.handle,
       ...options.verbose ? {
@@ -27483,6 +27579,7 @@ function readOptions(io, agentUrl) {
     config,
     color: true,
     verbose: parseInput("verbose", io.getInput("verbose"), parseBoolean),
+    ...parseInput("strict", io.getInput("strict"), parseBoolean) ? { strict: true } : {},
     ...only ? { only: parseInput("only", only, parseOnly) } : {},
     ...seed ? { seed: parseInput("seed", seed, parseSeed) } : {},
     ...reportPath ? { json: reportPath } : {},

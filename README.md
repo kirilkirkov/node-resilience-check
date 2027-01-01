@@ -134,6 +134,8 @@ npx node-resilience-check verify
 
 `init` guesses your start command from `package.json` and enables the two checks that work
 for any HTTP service. Point each check at a real endpoint and enable the others as needed.
+Graceful shutdown needs a slow endpoint: `/health` finishes before the signal, so the check
+only warns that it had nothing to observe.
 
 ## GitHub Action
 
@@ -178,6 +180,7 @@ service runs on the `node` that `setup-node` put on the `PATH`.
 | `config`      | `resiliencecheck.config.json` | `--config <path>` |
 | `only`        | all enabled checks            | `--only <checks>` |
 | `seed`        | random                        | `--seed <number>` |
+| `strict`      | `false`                       | `--strict`        |
 | `verbose`     | `false`                       | `--verbose`       |
 | `report-path` | `resiliencecheck-report.json` | `--json <path>`   |
 
@@ -329,7 +332,8 @@ While the check sends `requests` requests to `path` (with `concurrency` in fligh
 records event-loop delay with Node's native
 [`monitorEventLoopDelay()`](https://nodejs.org/api/perf_hooks.html#perf_hooksmonitoreventloopdelayoptions)
 and event-loop utilization. Node reports nanoseconds; ResilienceCheck converts them to
-milliseconds and fails when p99 exceeds `maxP99Ms`.
+milliseconds, subtracts the sampling interval and fails when p99 exceeds `maxP99Ms`. A single
+longer delay that is too rare to move p99 gives a warning.
 
 A fully blocked loop yields only a few histogram samples (the sampling timer cannot fire
 while the loop is blocked), so the sample count and utilization are shown next to the
@@ -356,7 +360,8 @@ stream was still waiting for `'drain'`:
   listeners are added to your streams;
 - a stack trace is captured once per wait period and the first frame outside Node.js
   internals and `node_modules` is reported as the source;
-- writes made by Node.js internals (for example HTTP flushing its own buffer) are ignored.
+- writes made by Node.js internals (for example HTTP flushing its own buffer) and writes to
+  stdout and stderr are ignored; `exclude` leaves out other unrelated streams.
 
 When no application frame is found, the wording changes to _"possible backpressure
 violation inside a dependency"_. When `write()` never returned `false` during the scenario,
@@ -377,8 +382,11 @@ connection reset) for `durationMs`, then forwards to the real target. It sends t
 requests and counts every attempt that reaches the proxy:
 
 ```text
-retry amplification = downstream attempts / incoming trigger requests
+retry amplification = downstream attempts / (incoming trigger requests × callsPerRequest)
 ```
+
+`callsPerRequest` is 1 unless you set it. Raise it when one request calls the dependency several
+times without retrying.
 
 The check fails above `maxAmplification`. It also reports two **heuristics** over the
 attempt timestamps: whether retries arrived in tight synchronized bursts (no meaningful
@@ -400,7 +408,8 @@ Node.js terminates immediately and every in-flight request is cut off. With a ha
 never finishes (open keep-alive sockets, timers, database pools), the orchestrator eventually
 sends `SIGKILL`.
 
-The check starts `concurrency` requests to a (preferably slow) endpoint, waits until the
+The check starts `concurrency` requests to a (preferably slow) endpoint over keep-alive
+connections, which it holds open like a load balancer. It waits until the
 agent confirms they are in flight, waits `signalAfterMs`, and sends the signal **directly to
 the Node.js process that serves HTTP**. It then measures:
 
@@ -418,8 +427,9 @@ was in flight at the signal, the check warns that shutdown behaviour was not exe
 Supported on Linux and macOS. On Windows the check is skipped, because POSIX signals do not
 exist there.
 
-**Typical fix:** on `SIGTERM`, call `server.close()`, wait for in-flight work, close pools,
-and exit — with a hard deadline shorter than your orchestrator's grace period.
+**Typical fix:** on `SIGTERM`, call `server.close()`, answer in-flight requests with
+`Connection: close`, close pools, and exit — with a hard deadline shorter than your
+orchestrator's grace period.
 
 ### Concurrency invariant testing
 
@@ -445,6 +455,9 @@ are written in the same tick. Optional `jitterMs` delays each request by a rando
 drawn from a seeded generator; the seed is printed on every run and can be replayed with
 `--seed`. An optional `setup` request (for example a test-only reset endpoint) runs before
 each round.
+
+When no request succeeds at all, the check reports an error: "at most 1 success" would hold
+without having been tested.
 
 A passing scenario means the invariant held for the interleavings that occurred in this
 run — not that the code is race-free. Increase `rounds` and try different seeds to explore
@@ -479,7 +492,7 @@ walkthrough of each bug and fix.
 
 | Code  | Meaning                                                              |
 | ----- | -------------------------------------------------------------------- |
-| `0`   | All enabled checks passed (warnings allowed)                         |
+| `0`   | All enabled checks passed (warnings allowed without `--strict`)      |
 | `1`   | At least one check failed, or could not produce a trustworthy result |
 | `2`   | Configuration or startup problem — no checks were run                |
 | `130` | Interrupted                                                          |
@@ -505,6 +518,8 @@ Tips:
 - Output is plain text automatically when stdout is not a TTY or `NO_COLOR` is set.
 - The service's own logs are hidden by default; add `--verbose` to stream them to stderr.
 - Use `--only event-loop,backpressure` to run a subset.
+- Use `--strict` to exit with `1` on warnings too. A warning often means that a scenario
+  exercised nothing, for example because the response was too small.
 - Timing-based thresholds should leave headroom for slower CI machines.
 
 ## JSON report
@@ -560,7 +575,7 @@ jq -r '.checks[] | select(.status == "fail") | "\(.name): \(.summary)"' resilien
 
 ```text
 resilience-check init [--config <path>] [--force]
-resilience-check verify [--config <path>] [--seed <n>] [--json <path>] [--only <ids>] [--verbose] [--no-color]
+resilience-check verify [--config <path>] [--seed <n>] [--json <path>] [--only <ids>] [--strict] [--verbose] [--no-color]
 resilience-check doctor [--config <path>]
 resilience-check --version
 resilience-check --help

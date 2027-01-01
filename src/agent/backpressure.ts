@@ -56,6 +56,15 @@ const emptyCounters = (): Counters => ({
 });
 
 /**
+ * Nobody waits for 'drain' on stdout or stderr, and a service that logs a lot
+ * is not ignoring the backpressure of its slow client.
+ */
+function isStdio(stream: object): boolean {
+  const { fd } = stream as { fd?: unknown };
+  return fd === 1 || fd === 2;
+}
+
+/**
  * Detects the producer-side contract violation "write() returned false, but
  * more write() calls followed before 'drain'".
  *
@@ -174,7 +183,7 @@ export function createBackpressureTracker(
 
       const result = Reflect.apply(original, this, args);
 
-      if (result === false && stream) {
+      if (result === false && stream && !isStdio(stream)) {
         counters.backpressureSignals++;
         if (state) {
           if (!state.waiting) {

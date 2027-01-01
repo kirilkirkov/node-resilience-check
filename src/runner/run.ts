@@ -35,6 +35,8 @@ export interface VerifyOptions {
   seed: number;
   /** Restrict the run to these checks; null or undefined runs all enabled checks. */
   only?: readonly CheckId[] | null;
+  /** Report exit code 1 when a check warned, not only when one failed. */
+  strict?: boolean;
   signal?: AbortSignal;
   onEvent?: (event: RunEvent) => void;
   onServiceOutput?: (line: string) => void;
@@ -211,5 +213,6 @@ export async function runVerify(options: VerifyOptions): Promise<RunReport> {
     checks: results,
     fatalError,
     aborted: signal.aborted,
+    strict: options.strict ?? false,
   });
 }

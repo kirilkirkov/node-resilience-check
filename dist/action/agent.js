@@ -64,6 +64,10 @@ var emptyCounters = () => ({
   episodes: 0,
   overflowWrites: 0
 });
+function isStdio(stream) {
+  const { fd } = stream;
+  return fd === 1 || fd === 2;
+}
 function createBackpressureTracker(options = {}) {
   const selfDir = options.selfDir ?? null;
   const maxSites = options.maxSites ?? 20;
@@ -147,7 +151,7 @@ function createBackpressureTracker(options = {}) {
         }
       }
       const result = Reflect.apply(original, this, args);
-      if (result === false && stream) {
+      if (result === false && stream && !isStdio(stream)) {
         counters.backpressureSignals++;
         if (state) {
           if (!state.waiting) {

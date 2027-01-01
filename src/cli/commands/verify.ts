@@ -23,6 +23,7 @@ export interface VerifyCommandOptions {
   seed?: number;
   json?: string;
   only?: CheckId[];
+  strict?: boolean;
   verbose?: boolean;
   color: boolean;
   /** Overrides the agent location; not exposed as a CLI flag. */
@@ -129,6 +130,7 @@ export async function verifyCommand(options: VerifyCommandOptions): Promise<numb
       config,
       seed,
       only,
+      strict: options.strict ?? false,
       signal: controller.signal,
       onEvent: live.handle,
       ...(options.verbose

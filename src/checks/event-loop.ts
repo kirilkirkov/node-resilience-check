@@ -15,6 +15,12 @@ import { verdict, type CheckDefinition, type Verdict } from './types.js';
  */
 const MIN_SAMPLE_PERIODS = 10;
 
+/**
+ * Node records the time between two timer ticks and drops everything before
+ * the first one, so the load must not start until that tick has happened.
+ */
+const FIRST_TICK_PERIODS = 2;
+
 export interface EventLoopMetrics {
   request: string;
   requests: number;
@@ -47,6 +53,8 @@ export function toEventLoopMetrics(
 ): EventLoopMetrics {
   const succeeded = outcomes.filter(isSuccess).length;
   const ms = (ns: number): number => round(nsToMs(ns), 2);
+  // An idle loop ticks once per resolution period; only the excess is delay.
+  const delayMs = (ns: number): number => round(Math.max(0, nsToMs(ns) - config.resolutionMs), 2);
   return {
     request: describeRequest(config.request),
     requests: outcomes.length,
@@ -55,12 +63,12 @@ export function toEventLoopMetrics(
     failedRequests: outcomes.length - succeeded,
     responses: summarizeOutcomes(outcomes),
     samples: snapshot.samples,
-    minMs: ms(snapshot.minNs),
-    meanMs: ms(snapshot.meanNs),
-    p50Ms: ms(snapshot.p50Ns),
-    p95Ms: ms(snapshot.p95Ns),
-    p99Ms: ms(snapshot.p99Ns),
-    maxMs: ms(snapshot.maxNs),
+    minMs: delayMs(snapshot.minNs),
+    meanMs: delayMs(snapshot.meanNs),
+    p50Ms: delayMs(snapshot.p50Ns),
+    p95Ms: delayMs(snapshot.p95Ns),
+    p99Ms: delayMs(snapshot.p99Ns),
+    maxMs: delayMs(snapshot.maxNs),
     stddevMs: ms(snapshot.stddevNs),
     utilization: round(snapshot.utilization, 3),
     maxP99Ms: config.maxP99Ms,
@@ -111,6 +119,18 @@ export function evaluateEventLoop(metrics: EventLoopMetrics): Verdict<EventLoopM
       metrics,
     );
   }
+  if (metrics.maxMs > metrics.maxP99Ms) {
+    return verdict(
+      'warn',
+      `p99 ${formatMs(metrics.p99Ms)}, but the longest delay was ${formatMs(metrics.maxMs)}`,
+      [
+        `${distribution} (${plural(metrics.samples, 'sample')})`,
+        `A delay above ${formatMs(metrics.maxP99Ms)} was too rare to move p99, but it held up every request in flight.`,
+        ...failures,
+      ],
+      metrics,
+    );
+  }
   return verdict('pass', `p99 ${formatMs(metrics.p99Ms)}`, failures, metrics);
 }
 
@@ -124,7 +144,8 @@ export function eventLoopCheck(config: EventLoopConfig): CheckDefinition {
 
       const started = performance.now();
       await agent.startEventLoop(config.resolutionMs);
-      // runLoad never rejects (failures are outcomes). If the wait below is
+      await delay(config.resolutionMs * FIRST_TICK_PERIODS, undefined, { signal: context.signal });
+      // runLoad never rejects (failures are outcomes). If one of the waits is
       // interrupted, the service is being stopped and the histogram with it.
       const outcomes = await runLoad(context.baseUrl, config.request, {
         requests: config.requests,

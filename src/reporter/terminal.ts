@@ -92,8 +92,9 @@ function headline(style: Style, report: RunReport): string {
     );
   }
   if (summary.warnings > 0) {
+    const strictNote = report.exitCode === 1 ? ' Strict mode treats warnings as failures.' : '';
     return style.yellow(
-      `No failures, ${summary.warnings} ${summary.warnings === 1 ? 'warning' : 'warnings'}.`,
+      `No failures, ${summary.warnings} ${summary.warnings === 1 ? 'warning' : 'warnings'}.${strictNote}`,
     );
   }
   return style.green(style.bold('All checks passed.'));

@@ -16,7 +16,9 @@ import {
   toBackpressureMetrics,
   type BackpressureMetrics,
 } from '../../src/checks/backpressure.js';
+import type { BackpressureConfig } from '../../src/config/types.js';
 import { slowRead } from '../../src/http/slow-client.js';
+import type { BackpressureReport } from '../../src/shared/protocol.js';
 
 const THIS_FILE = fileURLToPath(import.meta.url);
 const SRC_DIR = fileURLToPath(new URL('../../src/', import.meta.url));
@@ -83,6 +85,15 @@ describe('backpressure tracking', () => {
     expect(report.backpressureSignals).toBeGreaterThan(10);
     expect(report.ignoredWrites).toBe(0);
     expect(report.sites).toEqual([]);
+  });
+
+  it('ignores stdout and stderr, where nobody waits for drain', () => {
+    for (const fd of [1, 2]) {
+      const sink = Object.assign(slowSink(), { fd });
+      writeIgnoringBackpressure(sink, 10);
+      sink.destroy();
+    }
+    expect(tracker.report()).toMatchObject({ backpressureSignals: 0, ignoredWrites: 0, sites: [] });
   });
 
   it('treats each wait-for-drain period as a separate episode', async () => {
@@ -205,6 +216,7 @@ describe('evaluateBackpressure', () => {
     backpressureSignals: 12,
     ignoredWrites: 0,
     ignoredInternalWrites: 0,
+    excludedWrites: 0,
     episodes: 0,
     sites: [],
     clients: [{ outcome: 'completed', status: 200, bytes: 1000 }],
@@ -252,6 +264,7 @@ describe('evaluateBackpressure', () => {
     });
     expect(verdict.status).toBe('fail');
     expect(verdict.details[0]).toBe('Possible backpressure violation inside a dependency (Gzip).');
+    expect(verdict.details.some((line) => line.includes('backpressure.exclude'))).toBe(true);
   });
 
   it('passes within the allowed number of ignored writes', () => {
@@ -275,38 +288,71 @@ describe('evaluateBackpressure', () => {
     expect(verdict.status).toBe('error');
   });
 
-  it('shortens stack frames relative to the project root', () => {
-    const metrics = toBackpressureMetrics(
+  it('errors when the endpoint only returned an error status', () => {
+    const verdict = evaluateBackpressure({
+      ...base,
+      backpressureSignals: 0,
+      clients: [{ outcome: 'completed', status: 404, bytes: 90 }],
+    });
+    expect(verdict.status).toBe('error');
+    expect(verdict.details[0]).toBe('Outcomes: HTTP 404.');
+  });
+
+  const config: BackpressureConfig = {
+    enabled: true,
+    request: { method: 'GET', path: '/export', headers: {}, body: null },
+    requests: 1,
+    holdMs: 1000,
+    maxIgnoredWrites: 0,
+    exclude: [],
+    timeoutMs: 1000,
+  };
+  const report: BackpressureReport = {
+    installed: true,
+    backpressureSignals: 1,
+    ignoredWrites: 3,
+    ignoredInternalWrites: 0,
+    episodes: 1,
+    overflowWrites: 0,
+    sites: [
       {
-        installed: true,
-        backpressureSignals: 1,
+        attribution: 'application',
+        location: { fn: 'exportUsers', file: '/app/src/export.js', line: 12, column: 5 },
+        frames: [{ fn: 'exportUsers', file: '/app/src/export.js', line: 12, column: 5 }],
+        streamType: 'ServerResponse',
         ignoredWrites: 3,
-        ignoredInternalWrites: 0,
         episodes: 1,
-        overflowWrites: 0,
-        sites: [
-          {
-            attribution: 'application',
-            location: { fn: 'exportUsers', file: '/app/src/export.js', line: 12, column: 5 },
-            frames: [{ fn: 'exportUsers', file: '/app/src/export.js', line: 12, column: 5 }],
-            streamType: 'ServerResponse',
-            ignoredWrites: 3,
-            episodes: 1,
-          },
-        ],
       },
-      [],
-      {
-        enabled: true,
-        request: { method: 'GET', path: '/export', headers: {}, body: null },
-        requests: 1,
-        holdMs: 1000,
-        maxIgnoredWrites: 0,
-        timeoutMs: 1000,
-      },
-      '/app',
-    );
+    ],
+  };
+
+  it('shortens stack frames relative to the project root', () => {
+    const metrics = toBackpressureMetrics(report, [], config, '/app');
     expect(metrics.sites[0]?.location).toBe('src/export.js:12');
     expect(metrics.sites[0]?.stack).toEqual(['exportUsers (src/export.js:12)']);
+  });
+
+  it('leaves out excluded sources and keeps the rest', () => {
+    const logger = { fn: 'write', file: '/app/node_modules/logger/index.js', line: 7, column: 1 };
+    const withLogger: BackpressureReport = {
+      ...report,
+      ignoredWrites: 43,
+      episodes: 3,
+      sites: [
+        {
+          attribution: 'dependency',
+          location: logger,
+          frames: [logger],
+          streamType: 'WriteStream',
+          ignoredWrites: 40,
+          episodes: 2,
+        },
+        ...report.sites,
+      ],
+    };
+    const exclude = ['node_modules/logger/'];
+    const metrics = toBackpressureMetrics(withLogger, [], { ...config, exclude }, '/app');
+    expect(metrics).toMatchObject({ ignoredWrites: 3, excludedWrites: 40, episodes: 1 });
+    expect(metrics.sites.map((site) => site.location)).toEqual(['src/export.js:12']);
   });
 });

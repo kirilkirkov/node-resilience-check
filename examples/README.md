@@ -56,4 +56,5 @@ succeed in the broken service; exactly one succeeds in the fixed service. The
 
 **Graceful shutdown.** Twenty requests to `/slow` (800ms each), then `SIGTERM`. The broken
 service dies within milliseconds and all twenty are dropped. The fixed service stops
-accepting connections, finishes the twenty requests and exits.
+accepting connections, finishes the twenty requests, closes each connection with its response
+and exits.

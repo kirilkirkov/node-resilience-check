@@ -40,6 +40,7 @@ describe('general commands', () => {
     const verifyHelp = await runCli(['verify', '--help']);
     expect(verifyHelp.stdout).toContain('--seed <number>');
     expect(verifyHelp.stdout).toContain('--json <path>');
+    expect(verifyHelp.stdout).toContain('--strict');
     expect(verifyHelp.stdout).toContain('Exit codes:');
   });
 
@@ -179,6 +180,51 @@ describe('verify: service lifecycle', () => {
     expect(crashed?.summary).toBe('service exited during the check (exit code 1)');
     expect(crashed?.details).toContain('│ fatal: simulated crash while handling /crash');
     expect(skipped).toMatchObject({ id: 'concurrency', status: 'skip' });
+  });
+
+  it('fails a shutdown that hangs on open keep-alive connections', async () => {
+    const reportPath = join(workspace.dir, 'report.json');
+    const shutdownWith = async (headers: Record<string, string>) => {
+      const port = await freePort();
+      await writeConfig({
+        service: {
+          command: 'node keep-alive-service.js',
+          cwd: join(ROOT, 'tests/fixtures'),
+          baseUrl: `http://127.0.0.1:${port}`,
+          env: { PORT: String(port) },
+        },
+        checks: {
+          gracefulShutdown: { path: '/slow', concurrency: 5, shutdownTimeoutMs: 2000, headers },
+        },
+      });
+      const result = await runCli(['verify', '--json', reportPath], { cwd: workspace.dir });
+      const report = JSON.parse(await readFile(reportPath, 'utf8')) as RunReport;
+      return { code: result.code, check: report.checks[0] };
+    };
+
+    const held = await shutdownWith({});
+    expect(held.code).toBe(1);
+    expect(held.check).toMatchObject({
+      status: 'fail',
+      metrics: { completed: 5, dropped: 0, timedOut: true },
+    });
+
+    // The same service exits in time once the client closes its connections.
+    const closed = await shutdownWith({ connection: 'close' });
+    expect(closed.code).toBe(0);
+    expect(closed.check).toMatchObject({ status: 'pass', metrics: { completed: 5, dropped: 0 } });
+  });
+
+  it('exits with 1 on a warning only with --strict', async () => {
+    const { configPath } = await exampleConfig('fixed-service', workspace.dir, (config) => {
+      // Too small to fill the socket buffers, so backpressure is never exercised.
+      config.checks.backpressure.path = '/health';
+    });
+    const args = ['verify', '--config', configPath, '--only', 'backpressure'];
+    expect((await runCli(args)).code).toBe(0);
+    const strict = await runCli([...args, '--strict']);
+    expect(strict.code).toBe(1);
+    expect(strict.stdout).toContain('Strict mode treats warnings as failures.');
   });
 
   it('stops the service and exits with 130 on Ctrl+C', async () => {

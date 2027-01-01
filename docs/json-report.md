@@ -22,7 +22,7 @@ exclude query strings.
 | `environment`   | `{ node, platform, arch }` | Where the run happened.                                                                   |
 | `service`       | object                     | `command`, `baseUrl`, `pid` (the Node.js process that served HTTP) and `agent` (boolean). |
 | `summary`       | object                     | `total`, `passed`, `failed`, `warnings`, `skipped`, `errors`.                             |
-| `exitCode`      | `0 \| 1 \| 2`              | `0` all passed, `1` a check failed or errored, `2` nothing could run (or interrupted).    |
+| `exitCode`      | `0 \| 1 \| 2`              | `0` passed, `1` a check failed or errored (or warned, with `--strict`), `2` did not run.  |
 | `aborted`       | boolean                    | True when interrupted (the CLI exits with 130).                                           |
 | `fatalError`    | object or null             | `{ message, serviceOutput: string[] }` when the service could not be started.             |
 | `checks`        | array                      | One entry per check (one per concurrency scenario), in execution order.                   |
@@ -41,7 +41,7 @@ exclude query strings.
 
 Statuses: **pass** — within limits. **fail** — a limit was exceeded (or the service crashed
 during the check). **warn** — no limit exceeded, but the result needs attention or the
-scenario did not exercise the behaviour; does not fail CI. **skip** — did not run.
+scenario did not exercise the behaviour; fails CI only with `--strict`. **skip** — did not run.
 **error** — no trustworthy result; fails CI.
 
 ## Metrics by check
@@ -55,7 +55,7 @@ scenario did not exercise the behaviour; does not fail CI. **skip** — did not 
 | `succeededRequests`, `failedRequests`                             | 2xx/3xx vs everything else.                      |
 | `responses`                                                       | Summary such as `"200×20"`.                      |
 | `samples`                                                         | Histogram samples collected.                     |
-| `minMs`, `meanMs`, `p50Ms`, `p95Ms`, `p99Ms`, `maxMs`, `stddevMs` | Event-loop delay in milliseconds.                |
+| `minMs`, `meanMs`, `p50Ms`, `p95Ms`, `p99Ms`, `maxMs`, `stddevMs` | Event-loop delay in ms, without the interval.    |
 | `utilization`                                                     | Event-loop utilization during the scenario, 0–1. |
 | `maxP99Ms`                                                        | Configured limit.                                |
 
@@ -67,6 +67,7 @@ scenario did not exercise the behaviour; does not fail CI. **skip** — did not 
 | `backpressureSignals`                               | How often any tracked `write()` returned `false`.                                                                                             |
 | `ignoredWrites`                                     | `write()` calls from application or dependency code while waiting for `'drain'`.                                                              |
 | `ignoredInternalWrites`                             | Same, made by Node.js internals (not counted as violations).                                                                                  |
+| `excludedWrites`                                    | Writes left out of `ignoredWrites` and `sites` by `exclude`.                                                                                  |
 | `episodes`                                          | Separate wait-for-drain periods in which writes were ignored.                                                                                 |
 | `sites[]`                                           | `{ location, attribution, streamType, ignoredWrites, episodes, stack[] }`, most writes first. `attribution` is `application` or `dependency`. |
 | `clients[]`                                         | `{ outcome, status, bytes }` for each slow client.                                                                                            |
@@ -77,6 +78,7 @@ scenario did not exercise the behaviour; does not fail CI. **skip** — did not 
 | ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `request`, `dependencyEnv`, `dependencyTarget`, `fault`      | Scenario.                                                                                                                                                                                                                                                                            |
 | `incomingRequests`, `downstreamAttempts`                     | Counts.                                                                                                                                                                                                                                                                              |
+| `callsPerRequest`                                            | Configured calls per incoming request; `amplification` is relative to `incomingRequests` × this.                                                                                                                                                                                     |
 | `amplification`, `maxAmplification`                          | Ratio and limit.                                                                                                                                                                                                                                                                     |
 | `attemptsDuringFault`, `attemptsForwarded`, `upstreamErrors` | What the proxy did with each attempt.                                                                                                                                                                                                                                                |
 | `triggerResponses`                                           | What the service answered, e.g. `"502×20"`.                                                                                                                                                                                                                                          |
@@ -98,9 +100,10 @@ scenario did not exercise the behaviour; does not fail CI. **skip** — did not 
 | ----------------------------------------- | ------------------------------------------------------------------------------- |
 | `request`, `signal`, `targetPid`          | Scenario; `targetPid` is the process that received the signal.                  |
 | `sent`, `inFlightAtSignal`                | Requests started, and still running when the signal was sent.                   |
-| `completed`                               | Full response with status < 500.                                                |
-| `failedResponses`                         | Full response with status ≥ 500.                                                |
-| `dropped`                                 | No complete response (connection closed, reset or timed out).                   |
+| `failedBeforeSignal`                      | Finished before the signal without a 2xx/3xx response.                          |
+| `completed`                               | In flight at the signal: full response with status < 500.                       |
+| `failedResponses`                         | In flight at the signal: full response with status ≥ 500.                       |
+| `dropped`                                 | In flight at the signal: no complete response (closed, reset or timed out).     |
 | `responses`                               | Summary such as `"200×13, reset×7"`.                                            |
 | `exitedAfterMs`, `timedOut`               | Exit time after the signal (`null` when it did not exit in time).               |
 | `shutdownTimeoutMs`, `maxDroppedRequests` | Limits.                                                                         |

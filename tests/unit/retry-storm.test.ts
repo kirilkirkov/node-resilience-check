@@ -109,10 +109,16 @@ describe('fault proxy', () => {
 });
 
 describe('evaluateRetryStorm', () => {
-  function metrics(attemptsMs: number[], incoming = 20, max = 3): RetryStormMetrics {
+  function metrics(
+    attemptsMs: number[],
+    incoming = 20,
+    max = 3,
+    callsPerRequest = 1,
+  ): RetryStormMetrics {
     const timing = analyzeRetryTiming({
       attemptsMs,
       incomingRequests: incoming,
+      callsPerRequest,
       concurrency: incoming,
     });
     return {
@@ -121,6 +127,7 @@ describe('evaluateRetryStorm', () => {
       dependencyTarget: 'http://127.0.0.1:4001',
       fault: { type: 'status', status: 503, durationMs: 3000 },
       incomingRequests: incoming,
+      callsPerRequest,
       downstreamAttempts: attemptsMs.length,
       amplification: timing.amplification,
       maxAmplification: max,
@@ -142,6 +149,18 @@ describe('evaluateRetryStorm', () => {
     expect(
       verdict.details.some((line) => line.startsWith('Heuristic:') && line.includes('jitter')),
     ).toBe(true);
+  });
+
+  it('does not take several calls per request for retries', () => {
+    // 20 requests with 4 calls each and no retry at all.
+    const calls = burst(1, 80, 50);
+    const assumed = evaluateRetryStorm(metrics(calls));
+    expect(assumed.status).toBe('fail');
+    expect(assumed.details.some((line) => line.includes('retryStorm.callsPerRequest'))).toBe(true);
+
+    const configured = evaluateRetryStorm(metrics(calls, 20, 3, 4));
+    expect(configured.status).toBe('pass');
+    expect(configured.summary).toBe('20 requests × 4 calls → 80 downstream attempts (1.00x)');
   });
 
   it('warns about synchronized retries even when amplification is acceptable', () => {

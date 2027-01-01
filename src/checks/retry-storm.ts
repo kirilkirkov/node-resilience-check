@@ -14,6 +14,7 @@ export interface RetryStormMetrics {
   dependencyTarget: string;
   fault: FaultConfig;
   incomingRequests: number;
+  callsPerRequest: number;
   downstreamAttempts: number;
   amplification: number;
   maxAmplification: number;
@@ -38,6 +39,7 @@ export function toRetryStormMetrics(
   const timing = analyzeRetryTiming({
     attemptsMs: attempts.map((attempt) => attempt.atMs),
     incomingRequests: config.trigger.requests,
+    callsPerRequest: config.callsPerRequest,
     concurrency: config.trigger.concurrency,
   });
   const count = (result: ProxyAttempt['result']): number =>
@@ -48,6 +50,7 @@ export function toRetryStormMetrics(
     dependencyTarget: config.dependency.target,
     fault: config.fault,
     incomingRequests: config.trigger.requests,
+    callsPerRequest: config.callsPerRequest,
     downstreamAttempts: attempts.length,
     amplification: round(timing.amplification, 2),
     maxAmplification: config.maxAmplification,
@@ -60,7 +63,8 @@ export function toRetryStormMetrics(
 }
 
 export function evaluateRetryStorm(metrics: RetryStormMetrics): Verdict<RetryStormMetrics> {
-  const flow = `${plural(metrics.incomingRequests, 'request')} → ${plural(metrics.downstreamAttempts, 'downstream attempt')}`;
+  const calls = metrics.callsPerRequest > 1 ? ` × ${metrics.callsPerRequest} calls` : '';
+  const flow = `${plural(metrics.incomingRequests, 'request')}${calls} → ${plural(metrics.downstreamAttempts, 'downstream attempt')}`;
 
   if (metrics.downstreamAttempts === 0) {
     return verdict(
@@ -87,6 +91,11 @@ export function evaluateRetryStorm(metrics: RetryStormMetrics): Verdict<RetrySto
       [
         `Retry amplification: ${formatRatio(metrics.amplification)} (limit ${formatRatio(metrics.maxAmplification)}).`,
         'Possible retry storm: a failing dependency receives several times the original traffic.',
+        ...(metrics.callsPerRequest === 1
+          ? [
+              `This assumes one call per request. If ${metrics.request} makes more without retrying, set retryStorm.callsPerRequest.`,
+            ]
+          : []),
         faultLine,
         ...heuristics,
       ],

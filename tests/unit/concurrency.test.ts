@@ -102,6 +102,29 @@ describe('evaluateConcurrency', () => {
     expect(verdict.details).toContain('Violated in round 2 of 2.');
   });
 
+  it('errors when no request succeeded, because an upper limit was not tested', () => {
+    const rounds = [{ round: 1, successes: 0, responses: '404×10', errors: 0 }];
+    const verdict = evaluateConcurrency(metrics({ rounds }));
+    expect(verdict.status).toBe('error');
+    expect(verdict.details).toContain('Responses: 404×10.');
+
+    // Zero successes can also be what the user asked for.
+    expect(evaluateConcurrency(metrics({ rounds, minSuccesses: 0 })).status).toBe('pass');
+    expect(evaluateConcurrency(metrics({ rounds, maxSuccesses: 0 })).status).toBe('pass');
+  });
+
+  it('passes when only some rounds had no success', () => {
+    const verdict = evaluateConcurrency(
+      metrics({
+        rounds: [
+          { round: 1, successes: 1, responses: '409×9, 200×1', errors: 0 },
+          { round: 2, successes: 0, responses: '409×10', errors: 0 },
+        ],
+      }),
+    );
+    expect(verdict.status).toBe('pass');
+  });
+
   it('errors when no request got an HTTP response', () => {
     const verdict = evaluateConcurrency(
       metrics({ rounds: [{ round: 1, successes: 0, responses: 'refused×10', errors: 10 }] }),

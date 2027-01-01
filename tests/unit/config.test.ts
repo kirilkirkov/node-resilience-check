@@ -191,8 +191,23 @@ describe('validateConfig', () => {
       dependency: { env: 'PAYMENTS_URL', target: 'http://127.0.0.1:4001/api' },
       trigger: { requests: 7, concurrency: 7 },
       fault: { type: 'status', status: 503, durationMs: 3000 },
+      callsPerRequest: 1,
       maxAmplification: 3,
     });
+  });
+
+  it('reads the sources to exclude from the backpressure check', () => {
+    const withExclude = (exclude?: unknown) => ({
+      service,
+      checks: { backpressure: { path: '/export', exclude } },
+    });
+    const read = (exclude?: unknown) =>
+      validateConfig(withExclude(exclude), CONFIG_PATH).checks.backpressure?.exclude;
+    expect(read()).toEqual([]);
+    expect(read(['node_modules/pg/'])).toEqual(['node_modules/pg/']);
+    expect(issuesOf(withExclude(['a', '']))).toEqual([
+      'checks.backpressure.exclude must be a list of non-empty strings.',
+    ]);
   });
 
   it('accepts the generated template', () => {

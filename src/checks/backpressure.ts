@@ -23,9 +23,30 @@ export interface BackpressureMetrics {
   backpressureSignals: number;
   ignoredWrites: number;
   ignoredInternalWrites: number;
+  /** Writes left out of `ignoredWrites` and `sites` because of `exclude`. */
+  excludedWrites: number;
   episodes: number;
   sites: BackpressureSiteMetrics[];
   clients: Array<{ outcome: string; status: number | null; bytes: number }>;
+}
+
+function toSiteMetrics(site: BackpressureSite, rootDir: string): BackpressureSiteMetrics {
+  return {
+    location: site.location ? formatFrameLocation(site.location, rootDir) : null,
+    attribution: site.attribution,
+    streamType: site.streamType,
+    ignoredWrites: site.ignoredWrites,
+    episodes: site.episodes,
+    stack: site.frames.map((frame) => {
+      const where = formatFrameLocation(frame, rootDir);
+      return frame.fn ? `${frame.fn} (${where})` : where;
+    }),
+  };
+}
+
+function isExcluded(site: BackpressureSiteMetrics, exclude: string[]): boolean {
+  const frames = [site.location ?? '', ...site.stack];
+  return exclude.some((text) => frames.some((frame) => frame.includes(text)));
 }
 
 export function toBackpressureMetrics(
@@ -34,26 +55,22 @@ export function toBackpressureMetrics(
   config: BackpressureConfig,
   rootDir: string,
 ): BackpressureMetrics {
+  const allSites = report.sites.map((site) => toSiteMetrics(site, rootDir));
+  const sites = allSites.filter((site) => !isExcluded(site, config.exclude));
+  const sum = (list: BackpressureSiteMetrics[], key: 'ignoredWrites' | 'episodes'): number =>
+    list.reduce((total, site) => total + site[key], 0);
+  const excludedWrites = sum(allSites, 'ignoredWrites') - sum(sites, 'ignoredWrites');
   return {
     request: describeRequest(config.request),
     requests: config.requests,
     holdMs: config.holdMs,
     maxIgnoredWrites: config.maxIgnoredWrites,
     backpressureSignals: report.backpressureSignals,
-    ignoredWrites: report.ignoredWrites,
+    ignoredWrites: report.ignoredWrites - excludedWrites,
     ignoredInternalWrites: report.ignoredInternalWrites,
-    episodes: report.episodes,
-    sites: report.sites.map((site) => ({
-      location: site.location ? formatFrameLocation(site.location, rootDir) : null,
-      attribution: site.attribution,
-      streamType: site.streamType,
-      ignoredWrites: site.ignoredWrites,
-      episodes: site.episodes,
-      stack: site.frames.map((frame) => {
-        const where = formatFrameLocation(frame, rootDir);
-        return frame.fn ? `${frame.fn} (${where})` : where;
-      }),
-    })),
+    excludedWrites,
+    episodes: report.episodes - (sum(allSites, 'episodes') - sum(sites, 'episodes')),
+    sites,
     clients: clients.map((client) => ({
       outcome: client.kind === 'completed' ? 'completed' : client.error,
       status: client.kind === 'completed' ? client.status : null,
@@ -82,6 +99,11 @@ export function evaluateBackpressure(metrics: BackpressureMetrics): Verdict<Back
 
   if (metrics.ignoredWrites > metrics.maxIgnoredWrites) {
     const details = top ? describeSite(top) : [];
+    if (top && top.streamType !== 'ServerResponse') {
+      details.push(
+        `This is not the HTTP response itself. If it has nothing to do with ${metrics.request}, add its path to backpressure.exclude.`,
+      );
+    }
     for (const site of others.slice(0, 3)) {
       details.push(
         `Also: ${site.location ?? 'unknown location'} (${plural(site.ignoredWrites, 'write')})`,
@@ -97,12 +119,17 @@ export function evaluateBackpressure(metrics: BackpressureMetrics): Verdict<Back
     );
   }
 
-  const clientErrors = metrics.clients.filter((client) => client.outcome !== 'completed');
-  if (metrics.backpressureSignals === 0 && clientErrors.length === metrics.clients.length) {
+  const unsuccessful = metrics.clients.filter(
+    (client) => client.outcome !== 'completed' || (client.status ?? 0) >= 400,
+  );
+  if (metrics.backpressureSignals === 0 && unsuccessful.length === metrics.clients.length) {
+    const outcomes = unsuccessful.map((client) =>
+      client.outcome === 'completed' ? `HTTP ${client.status}` : client.outcome,
+    );
     return verdict(
       'error',
-      'the slow client could not complete a request',
-      [`Outcomes: ${clientErrors.map((client) => client.outcome).join(', ')}.`],
+      'the slow client got no successful response',
+      [`Outcomes: ${outcomes.join(', ')}.`, 'Check backpressure.path.'],
       metrics,
     );
   }

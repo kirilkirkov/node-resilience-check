@@ -1,7 +1,8 @@
+import { Agent } from 'node:http';
 import { performance } from 'node:perf_hooks';
 import { setTimeout as delay } from 'node:timers/promises';
 import type { GracefulShutdownConfig } from '../config/types.js';
-import { sendRequest, summarizeOutcomes, type RequestOutcome } from '../http/request.js';
+import { isSuccess, sendRequest, summarizeOutcomes, type RequestOutcome } from '../http/request.js';
 import type { AgentClient } from '../runner/agent-client.js';
 import { formatMs } from '../shared/format.js';
 import { round } from '../shared/time.js';
@@ -16,11 +17,13 @@ export interface GracefulShutdownMetrics {
   targetPid: number | null;
   sent: number;
   inFlightAtSignal: number;
-  /** Full response with a status below 500. */
+  /** Finished before the signal without a 2xx/3xx response, so not caused by the shutdown. */
+  failedBeforeSignal: number;
+  /** In flight at the signal: full response with a status below 500. */
   completed: number;
-  /** Full response with a 5xx status. */
+  /** In flight at the signal: full response with a 5xx status. */
   failedResponses: number;
-  /** No complete response: connection reset, closed or timed out. */
+  /** In flight at the signal: no complete response (connection reset, closed or timed out). */
   dropped: number;
   responses: string;
   exitedAfterMs: number | null;
@@ -32,6 +35,7 @@ export interface GracefulShutdownMetrics {
 }
 
 export interface ShutdownMeasurement {
+  /** In completion order, so the requests that finished before the signal come first. */
   outcomes: RequestOutcome[];
   inFlightAtSignal: number;
   exitedAfterMs: number | null;
@@ -44,16 +48,20 @@ export function toGracefulShutdownMetrics(
   config: GracefulShutdownConfig,
 ): GracefulShutdownMetrics {
   const { outcomes } = measurement;
-  const responses = outcomes.filter((outcome) => outcome.kind === 'response');
+  const finishedBeforeSignal = outcomes.length - measurement.inFlightAtSignal;
+  const beforeSignal = outcomes.slice(0, finishedBeforeSignal);
+  const inFlight = outcomes.slice(finishedBeforeSignal);
+  const responses = inFlight.filter((outcome) => outcome.kind === 'response');
   return {
     request: describeRequest(config.request),
     signal: config.signal,
     targetPid: measurement.targetPid,
     sent: outcomes.length,
     inFlightAtSignal: measurement.inFlightAtSignal,
+    failedBeforeSignal: beforeSignal.filter((outcome) => !isSuccess(outcome)).length,
     completed: responses.filter((outcome) => outcome.status < 500).length,
     failedResponses: responses.filter((outcome) => outcome.status >= 500).length,
-    dropped: outcomes.length - responses.length,
+    dropped: inFlight.length - responses.length,
     responses: summarizeOutcomes(outcomes),
     exitedAfterMs: measurement.exitedAfterMs === null ? null : round(measurement.exitedAfterMs),
     timedOut: measurement.exitedAfterMs === null,
@@ -73,6 +81,11 @@ export function evaluateGracefulShutdown(
     `Dropped (no complete response): ${metrics.dropped}`,
   ];
   if (metrics.failedResponses > 0) counts.push(`Failed with 5xx: ${metrics.failedResponses}`);
+  const failedEarly =
+    metrics.failedBeforeSignal > 0
+      ? [`Failed before ${metrics.signal} (not counted as lost): ${metrics.failedBeforeSignal}`]
+      : [];
+  counts.push(...failedEarly);
   const exitLine =
     metrics.exitedAfterMs === null
       ? `Process was still running ${formatMs(metrics.shutdownTimeoutMs)} after ${metrics.signal}.`
@@ -93,6 +106,8 @@ export function evaluateGracefulShutdown(
         exitLine,
         'Orchestrators such as Kubernetes send SIGKILL after their grace period, which drops all remaining work.',
         'Common causes: open keep-alive connections, timers, or database pools that are never closed.',
+        'The test client keeps its connections open, like a load balancer. server.close() does not end a connection ' +
+          'that is still serving a request; answer with "Connection: close" once shutdown has started.',
       ],
       metrics,
     );
@@ -107,6 +122,20 @@ export function evaluateGracefulShutdown(
         exitLine,
         ...noHandler,
         'A lost request did not receive a complete, non-5xx response. Clients may retry idempotent requests, but in-flight work was cut off.',
+      ],
+      metrics,
+    );
+  }
+
+  if (metrics.inFlightAtSignal === 0 && metrics.failedBeforeSignal === metrics.sent) {
+    return verdict(
+      'error',
+      `every request to ${metrics.request} failed before ${metrics.signal}`,
+      [
+        `Responses: ${metrics.responses}.`,
+        'Shutdown behaviour under load was not exercised; check gracefulShutdown.path.',
+        exitLine,
+        ...noHandler,
       ],
       metrics,
     );
@@ -128,8 +157,8 @@ export function evaluateGracefulShutdown(
 
   return verdict(
     'pass',
-    `${metrics.completed}/${metrics.sent} requests completed, exited after ${formatMs(metrics.exitedAfterMs ?? 0)}`,
-    [],
+    `${metrics.completed}/${metrics.inFlightAtSignal} requests completed, exited after ${formatMs(metrics.exitedAfterMs ?? 0)}`,
+    failedEarly,
     metrics,
   );
 }
@@ -164,41 +193,46 @@ export function gracefulShutdownCheck(config: GracefulShutdownConfig): CheckDefi
       const { agent } = service;
       const status = agent ? await agent.status().catch(() => null) : null;
 
-      let settled = 0;
-      const pending = Array.from({ length: config.concurrency }, () =>
-        sendRequest(context.baseUrl, config.request, {
-          timeoutMs: config.signalAfterMs + config.shutdownTimeoutMs + 5000,
-          signal: context.signal,
-          agent: false,
-        }).then((outcome) => {
-          settled++;
-          return outcome;
-        }),
-      );
+      // Connections stay open after their response, as they do behind a load
+      // balancer. With "Connection: close" a shutdown that hangs on idle
+      // keep-alive connections would look clean.
+      const connections = new Agent({ keepAlive: true, maxFreeSockets: config.concurrency });
+      const outcomes: RequestOutcome[] = [];
+      try {
+        const pending = Array.from({ length: config.concurrency }, () =>
+          sendRequest(context.baseUrl, config.request, {
+            timeoutMs: config.signalAfterMs + config.shutdownTimeoutMs + 5000,
+            signal: context.signal,
+            agent: connections,
+          }).then((outcome) => outcomes.push(outcome)),
+        );
 
-      await waitForInFlight(agent, config.concurrency, context.signal);
-      await delay(config.signalAfterMs, undefined, { signal: context.signal });
+        await waitForInFlight(agent, config.concurrency, context.signal);
+        await delay(config.signalAfterMs, undefined, { signal: context.signal });
 
-      const inFlightAtSignal = config.concurrency - settled;
-      const signalledAt = performance.now();
-      service.signalTarget(config.signal);
-      const exited = await service.waitForTargetExit(config.shutdownTimeoutMs);
-      const exitedAfterMs = exited ? performance.now() - signalledAt : null;
-      if (!exited) await service.stop();
+        const inFlightAtSignal = config.concurrency - outcomes.length;
+        const signalledAt = performance.now();
+        service.signalTarget(config.signal);
+        const exited = await service.waitForTargetExit(config.shutdownTimeoutMs);
+        const exitedAfterMs = exited ? performance.now() - signalledAt : null;
+        if (!exited) await service.stop();
 
-      const outcomes = await Promise.all(pending);
-      return evaluateGracefulShutdown(
-        toGracefulShutdownMetrics(
-          {
-            outcomes,
-            inFlightAtSignal,
-            exitedAfterMs,
-            signalHandlers: status ? status.signalListeners[config.signal] : null,
-            targetPid: service.targetPid ?? null,
-          },
-          config,
-        ),
-      );
+        await Promise.all(pending);
+        return evaluateGracefulShutdown(
+          toGracefulShutdownMetrics(
+            {
+              outcomes,
+              inFlightAtSignal,
+              exitedAfterMs,
+              signalHandlers: status ? status.signalListeners[config.signal] : null,
+              targetPid: service.targetPid ?? null,
+            },
+            config,
+          ),
+        );
+      } finally {
+        connections.destroy();
+      }
     },
   };
 }

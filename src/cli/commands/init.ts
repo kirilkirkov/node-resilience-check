@@ -38,6 +38,7 @@ export async function initCommand(options: InitCommandOptions): Promise<number> 
       'Next steps:',
       '  1. Check service.command, service.baseUrl and service.healthPath.',
       '  2. Point each check at a real endpoint and enable the ones you need.',
+      '     gracefulShutdown needs a slow one: /health finishes before the signal and only warns.',
       '  3. Run: npx resilience-check verify',
       '',
       style.dim(`Every option is documented at ${CONFIG_DOCS}`),

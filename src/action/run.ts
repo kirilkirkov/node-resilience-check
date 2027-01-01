@@ -57,6 +57,7 @@ export function readOptions(io: ActionIo, agentUrl?: string): VerifyCommandOptio
     config,
     color: true,
     verbose: parseInput('verbose', io.getInput('verbose'), parseBoolean),
+    ...(parseInput('strict', io.getInput('strict'), parseBoolean) ? { strict: true } : {}),
     ...(only ? { only: parseInput('only', only, parseOnly) } : {}),
     ...(seed ? { seed: parseInput('seed', seed, parseSeed) } : {}),
     ...(reportPath ? { json: reportPath } : {}),

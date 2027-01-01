@@ -24,6 +24,7 @@ const dropped: RequestOutcome = {
   durationMs: 110,
 };
 const unavailable: RequestOutcome = { kind: 'response', status: 503, durationMs: 120 };
+const notFound: RequestOutcome = { kind: 'response', status: 404, durationMs: 2 };
 
 function evaluate(
   outcomes: RequestOutcome[],
@@ -99,6 +100,28 @@ describe('evaluateGracefulShutdown', () => {
     const verdict = evaluate([done, unavailable]);
     expect(verdict.status).toBe('fail');
     expect(verdict.details).toContain('Failed with 5xx: 1');
+  });
+
+  it('does not blame the shutdown for requests that failed before the signal', () => {
+    // In completion order: two early failures, then the requests in flight.
+    const verdict = evaluate([unavailable, dropped, done, done], { inFlightAtSignal: 2 });
+    expect(verdict.status).toBe('pass');
+    expect(verdict.summary).toBe('2/2 requests completed, exited after 482ms');
+    expect(verdict.details).toEqual(['Failed before SIGTERM (not counted as lost): 2']);
+
+    const lost = evaluate([unavailable, done, dropped], { inFlightAtSignal: 2 });
+    expect(lost.status).toBe('fail');
+    expect(lost.summary).toBe('1 of 2 in-flight requests lost');
+  });
+
+  it.each([
+    ['503×3', unavailable],
+    ['404×3', notFound],
+  ])('errors when every request failed before the signal (%s)', (responses, outcome) => {
+    const verdict = evaluate(new Array(3).fill(outcome), { inFlightAtSignal: 0 });
+    expect(verdict.status).toBe('error');
+    expect(verdict.summary).toBe('every request to GET /slow failed before SIGTERM');
+    expect(verdict.details).toContain(`Responses: ${responses}.`);
   });
 
   it('respects maxDroppedRequests', () => {

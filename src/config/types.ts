@@ -41,6 +41,8 @@ export interface BackpressureConfig {
   /** How long the slow client stops reading before it drains the response. */
   holdMs: number;
   maxIgnoredWrites: number;
+  /** Writes with one of these strings in their stack are not counted. */
+  exclude: string[];
   timeoutMs: number;
 }
 
@@ -65,6 +67,8 @@ export interface RetryStormConfig {
   dependency: { env: string; target: string };
   trigger: { request: RequestSpec; requests: number; concurrency: number; timeoutMs: number };
   fault: FaultConfig;
+  /** Calls one trigger request makes to the dependency without any retry. */
+  callsPerRequest: number;
   maxAmplification: number;
   settleMs: number;
 }

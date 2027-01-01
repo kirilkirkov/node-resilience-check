@@ -63,11 +63,12 @@ export function createProgram(setExitCode: (code: number) => void): Command {
     )
     .option('--json <path>', 'also write a machine-readable JSON report')
     .option('--only <checks>', `run a subset of checks (${CHECK_IDS.join(', ')})`, parseOnly)
+    .option('--strict', 'treat warnings as failures, e.g. a scenario that exercised nothing')
     .option('--verbose', 'stream the service output to stderr')
     .option('--no-color', 'disable colored output')
     .addHelpText(
       'after',
-      '\nExit codes:\n  0  all enabled checks passed (warnings allowed)\n' +
+      '\nExit codes:\n  0  all enabled checks passed (warnings allowed without --strict)\n' +
         '  1  at least one check failed or could not produce a result\n' +
         '  2  configuration or startup problem; no checks were run\n' +
         '  130  interrupted',

@@ -90,7 +90,10 @@ Measures event-loop delay inside the service while sending load to one endpoint.
 | `timeoutMs`    | number  | `10000` | Per-request timeout.                                     |
 
 Result: **fail** above `maxP99Ms`; **error** if every request failed (the loop was not measured
-under realistic load); **warn** if no samples were collected.
+under realistic load); **warn** if no samples were collected, or if a single delay was above
+`maxP99Ms` but too rare to move p99.
+
+Delays do not include the sampling interval itself, so an idle event loop shows about 0ms.
 
 ## `checks.backpressure`
 
@@ -104,11 +107,17 @@ service makes after `write()` returned `false` and before `'drain'`.
 | `requests`         | integer | `1`     | Slow clients to run in parallel (1–50).                               |
 | `holdMs`           | integer | `1000`  | How long each client stops reading before draining the response.      |
 | `maxIgnoredWrites` | integer | `0`     | Fail when more writes than this happened while waiting for `'drain'`. |
+| `exclude`          | array   | `[]`    | Leave out writes whose source contains one of these strings.          |
 | `timeoutMs`        | number  | `30000` | Maximum time for each slow client to receive the full response.       |
 
 Result: **fail** above `maxIgnoredWrites`; **warn** if `write()` never returned `false` (the
-response was too small, or `holdMs` too short, to exercise backpressure); **error** if the
-slow client never got a response.
+response was too small, or `holdMs` too short, to exercise backpressure); **error** if no slow
+client got a successful response.
+
+Every stream in the process is watched, except stdout and stderr. If a stream that has nothing
+to do with the response is reported, such as a log file or a database connection, name its
+source: `"exclude": ["node_modules/pg/", "src/logger.js"]`. The strings are matched against the
+`location` and `stack` of each entry in the [JSON report](json-report.md#backpressure).
 
 The endpoint must produce more data than the socket buffers hold — typically several
 megabytes on localhost.
@@ -129,7 +138,8 @@ Makes one downstream dependency fail and measures how many attempts the service 
 | `fault.type`          | string  | `"status"`       | `"status"` answers with an HTTP status; `"reset"` resets the TCP connection.              |
 | `fault.status`        | integer | `503`            | Status code for `"status"` faults (400–599).                                              |
 | `fault.durationMs`    | integer | `3000`           | How long the fault lasts, from the moment the trigger requests start.                     |
-| `maxAmplification`    | number  | `3`              | Fail when downstream attempts ÷ incoming requests is above this value.                    |
+| `callsPerRequest`     | integer | `1`              | Calls one trigger request makes to the dependency when nothing is retried.                |
+| `maxAmplification`    | number  | `3`              | Fail when attempts ÷ (incoming requests × `callsPerRequest`) is above this value.         |
 | `settleMs`            | integer | `500`            | Extra time to keep counting after the last trigger response (catches background retries). |
 
 How it works: ResilienceCheck starts a proxy on `127.0.0.1` and sets `dependency.env` to the
@@ -137,11 +147,15 @@ proxy's URL **in the service's environment only**. The service must read that va
 startup or per request). The proxy forwards to `dependency.target`, keeping the target's path
 prefix, except during the fault window.
 
+Set `callsPerRequest` when the endpoint calls the dependency more than once, for example four
+parallel lookups; otherwise those calls look like retries. Count the calls that still happen
+while the dependency fails: if the first failure stops the others, the value is `1`.
+
 Result: **fail** above `maxAmplification`; **warn** when amplification is acceptable but
 retries arrived in synchronized bursts; **error** if no attempt reached the proxy.
 
 The jitter and backoff findings are heuristics based on when attempts reached the proxy (see
-the README). They never cause a failure on their own.
+the README). They never cause a failure on their own, only a warning.
 
 ## `checks.concurrency`
 
@@ -163,6 +177,10 @@ how many succeeded.
 | `assert.minSuccesses` | integer          | none         | Fail when fewer requests succeed.                                                                   |
 
 At least one of `maxSuccesses` / `minSuccesses` is required.
+
+Result: **fail** when a round violates the assertion; **error** when no request succeeded in any
+round, because an upper limit alone is then met without being tested (a wrong path, or state
+left over from an earlier run). Set `minSuccesses` to `0` if that is a valid outcome.
 
 Randomness: `jitterMs` delays come from a generator seeded with the run's seed (printed on
 every run, settable with `--seed`) combined with the scenario name. The same seed and
@@ -187,7 +205,14 @@ stops the service. Skipped on Windows.
 | `maxDroppedRequests` | integer | `0`         | Fail when more requests than this were dropped or answered with 5xx.                         |
 
 Result: **fail** when the process outlived `shutdownTimeoutMs` or lost too many requests;
-**warn** when no request was in flight at the signal (use a slower endpoint).
+**error** when every request failed before the signal; **warn** when no request was in flight at
+the signal (use a slower endpoint). Requests that failed before the signal are listed, but not
+counted as lost.
+
+The client keeps its connections open after each response, as a load balancer does.
+`server.close()` does not end a connection that is still serving a request, so a service that
+does not answer with `Connection: close` during shutdown stays alive until `keepAliveTimeout`.
+To test without keep-alive, set `"headers": { "connection": "close" }`.
 
 ## Environment seen by the service
 

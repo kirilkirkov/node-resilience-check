@@ -25,19 +25,29 @@ const router = createRouter({
 });
 
 const payments = startFakePayments(paymentsPort);
-const server = createServer(router).listen(port, '127.0.0.1', () => {
+const inFlight = new Set();
+const server = createServer((req, res) => {
+  inFlight.add(res);
+  res.once('close', () => inFlight.delete(res));
+  return router(req, res);
+}).listen(port, '127.0.0.1', () => {
   console.log(`fixed-service listening on http://127.0.0.1:${port}`);
 });
 
 // FIX: on SIGTERM stop accepting new connections, let in-flight requests
 // finish, then exit. A hard deadline guarantees the process never hangs past
 // the orchestrator's grace period.
+//
+// server.close() drops keep-alive connections that are idle right now, but one
+// that is still serving a request would stay open afterwards, until
+// keepAliveTimeout. "Connection: close" ends it together with the response.
 function shutdown(signal) {
   console.log(`${signal} received, finishing in-flight requests…`);
   setTimeout(() => {
     console.error('Shutdown deadline reached, exiting.');
     process.exit(1);
   }, SHUTDOWN_TIMEOUT_MS).unref();
+  for (const res of inFlight) if (!res.headersSent) res.setHeader('connection', 'close');
   payments.close();
   server.close((error) => process.exit(error ? 1 : 0));
 }

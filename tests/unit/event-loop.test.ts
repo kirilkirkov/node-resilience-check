@@ -1,13 +1,19 @@
+import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { describe, expect, it } from 'vitest';
 import { createEventLoopProbe } from '../../src/agent/event-loop.js';
 import {
   evaluateEventLoop,
+  eventLoopCheck,
   nsToMs,
   toEventLoopMetrics,
   type EventLoopMetrics,
 } from '../../src/checks/event-loop.js';
+import type { CheckContext } from '../../src/checks/types.js';
 import type { EventLoopConfig } from '../../src/config/types.js';
 import type { RequestOutcome } from '../../src/http/request.js';
+import type { EventLoopSnapshot } from '../../src/shared/protocol.js';
 
 const config: EventLoopConfig = {
   enabled: true,
@@ -20,6 +26,20 @@ const config: EventLoopConfig = {
 };
 
 const ok: RequestOutcome = { kind: 'response', status: 200, durationMs: 5 };
+
+/** An idle loop with a 10ms resolution: every tick is about one period apart. */
+const idle: EventLoopSnapshot = {
+  samples: 42,
+  minNs: 9_990_000,
+  maxNs: 11_500_000,
+  meanNs: 10_600_000,
+  stddevNs: 300_000,
+  p50Ns: 10_500_000,
+  p95Ns: 11_000_000,
+  p99Ns: 11_200_000,
+  utilization: 0.01,
+  windowMs: 450,
+};
 
 function metrics(overrides: Partial<EventLoopMetrics> = {}): EventLoopMetrics {
   return {
@@ -52,6 +72,17 @@ describe('nsToMs', () => {
 });
 
 describe('toEventLoopMetrics', () => {
+  it('does not report the sampling interval as delay', () => {
+    expect(toEventLoopMetrics(idle, [ok], config)).toMatchObject({
+      minMs: 0,
+      meanMs: 0.6,
+      p50Ms: 0.5,
+      p95Ms: 1,
+      p99Ms: 1.2,
+      maxMs: 1.5,
+    });
+  });
+
   it('converts every percentile to milliseconds and counts failures', () => {
     const result = toEventLoopMetrics(
       {
@@ -71,12 +102,12 @@ describe('toEventLoopMetrics', () => {
     );
     expect(result).toMatchObject({
       samples: 42,
-      minMs: 10.03,
-      meanMs: 30.5,
-      p50Ms: 11,
-      p95Ms: 120.46,
-      p99Ms: 284.16,
-      maxMs: 431.23,
+      minMs: 0.03,
+      meanMs: 20.5,
+      p50Ms: 1,
+      p95Ms: 110.46,
+      p99Ms: 274.16,
+      maxMs: 421.23,
       utilization: 0.877,
       requests: 3,
       succeededRequests: 2,
@@ -120,8 +151,47 @@ describe('evaluateEventLoop', () => {
     expect(verdict.details[0]).toBe('Responses: 404×20.');
   });
 
+  it('warns about a long delay that is too rare to move p99', () => {
+    const verdict = evaluateEventLoop(metrics({ samples: 200, maxMs: 900 }));
+    expect(verdict.status).toBe('warn');
+    expect(verdict.summary).toBe('p99 18ms, but the longest delay was 900ms');
+  });
+
   it('warns when no samples were collected', () => {
     expect(evaluateEventLoop(metrics({ samples: 0 })).status).toBe('warn');
+  });
+});
+
+describe('eventLoopCheck', () => {
+  it('sends no load before the histogram has taken its first tick', async () => {
+    const resolutionMs = 20;
+    let startedAt = 0;
+    let firstRequestAt = 0;
+    const server = createServer((_req, res) => {
+      firstRequestAt ||= performance.now();
+      res.end('ok');
+    });
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const agent = {
+      startEventLoop: async () => {
+        startedAt = performance.now();
+      },
+      stopEventLoop: async () => idle,
+    };
+    const context = {
+      baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`,
+      service: { agent },
+      signal: new AbortController().signal,
+    } as unknown as CheckContext;
+    try {
+      const verdict = await eventLoopCheck({ ...config, resolutionMs }).run(context);
+      expect(verdict.status).toBe('pass');
+      expect(firstRequestAt - startedAt).toBeGreaterThan(resolutionMs);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
   });
 });
 
